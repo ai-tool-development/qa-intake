@@ -92,12 +92,16 @@ Copy this checklist and tick each step as it is done:
    back the same way. Mark each statement as shown, the reporter's, inferred or unverified. Where the evidence is thin,
    ask for one capture the reporter can make; where something cannot be examined here, say so.
 5. **Draft.** Read the team's standard whole (`${CLAUDE_SKILL_DIR}/references/authoring-standard.md`), then draft to it, carrying the account: what was supplied, what
-   was done, what each statement rests on, and what was left.
+   was done, what each statement rests on, and what was left. Write the draft as `notion.json` in one folder, its
+   evidence under `evidence/`, in the form `qa_post.py` posts and the properties in the standard's order. From here on
+   that file is the draft: change it in place; never write the post again.
 6. **Check** the draft against the standard as read; the tracker's own checks run in `qa_post.py` at the post.
-7. **Confirm.** State the exact draft back to the reporter and, where an existing issue may be the same, ask in their
-   terms; post only on their explicit yes.
-8. **Post** the confirmed version: its `notion.json` and evidence in one folder, then `python3 qa_post.py post <folder>`,
-   its `NOTION_TOKEN` filled from `notion-token.txt`; a failed re-test as a round of the original. Post only through
+7. **Confirm.** Run `python3 qa_post.py preview <folder>`, its `NOTION_TOKEN` filled from `notion-token.txt`, and show
+   its output to the reporter as printed, without retelling it. Where an existing issue may be the same, ask that first, in their terms. Then ask with your question
+   card: **Post as shown**, or **Request changes**, their notes in its Other box; where no card appears, ask in plain
+   words. On changes, edit `notion.json`, preview it again and ask again. Post only on their explicit yes.
+8. **Post** the approved folder, unchanged since its preview: `python3 qa_post.py post <folder>`, its `NOTION_TOKEN`
+   filled from `notion-token.txt`; a failed re-test as a round of the original. Post only through
    `qa_post.py`, never through the Notion connector.
 9. **Report** the read-back — `qa_post.py` exits 0 only when every read-back matches — the posted page's link for the
    reporter to check, and what could not be established, and why. Then wait for the reporter.
