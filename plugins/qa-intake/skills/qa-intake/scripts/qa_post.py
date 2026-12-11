@@ -19,6 +19,7 @@ the data source with the body (with "round": as a sub-item, through "Parent item
 Status to "QA Issues (<n>)" and inserts "QA Issues (<n>): <link>" at the top of the parent's body, adding a divider
 under it when the parent's first block is not already such a line; reads everything back and compares it with what was
 sent; prints the page URL, its created time and the upload sizes. Exit 0 when every read-back matches, 1 otherwise.
+A single value given for a multi_select, people or relation property is sent as a list of one.
 
 When the read-back matches, post also writes <dir>/evidence/manifest.json — one entry per body file, in body order:
 {"file", "bytes", "sha256", "page", "block"} — and names those files in <dir>/evidence/.gitignore, so the page holds them
@@ -149,6 +150,15 @@ def rich(text: str) -> list[dict]:
     return out
 
 
+LISTS = ("multi_select", "people", "relation")
+
+
+def listed(schema: dict, props: dict) -> dict:
+    """A single value given for a property the schema types as a list, read as a list of one."""
+    kind = lambda k: schema["properties"].get(k, {}).get("type")
+    return {k: [v] if kind(k) in LISTS and not isinstance(v, list) else v for k, v in props.items()}
+
+
 def value(prop: dict, v) -> dict:
     kind = prop["type"]
     if kind in ("title", "rich_text"):
@@ -238,7 +248,7 @@ def compare(page: dict, sent: dict, schema: dict) -> bool:
 # -- the two commands --------------------------------------------------------------------------------------------
 def post(n: Notion, schema: dict, d: Path) -> int:
     spec = json.loads((d / "notion.json").read_text())
-    props = dict(spec["properties"])
+    props = listed(schema, dict(spec["properties"]))
     rnd = spec.get("round")
     if rnd:
         props[PARENT_PROPERTY] = [rnd["parent"]]
@@ -444,7 +454,7 @@ def names(props: dict) -> dict:
         return {}
     for k, v in props.items():
         if schema.get("properties", {}).get(k, {}).get("type") == "people":
-            for uid in v:
+            for uid in (v if isinstance(v, list) else [v]):
                 try:
                     found[uid] = n.call("GET", f"/users/{uid}").get("name") or uid
                 except (SystemExit, OSError):
@@ -458,7 +468,8 @@ def preview(d: Path) -> int:
     who = names(props)
     out = [f"# {props.get(TITLE) or '(untitled)'}"]
     rest = [k for k in props if k not in ORDER and k != TITLE and k not in SECTIONS]
-    rows = [f"| {k} | {cell([who.get(x, x) for x in props[k]] if isinstance(props[k], list) else props[k])} |"
+    rows = [f"| {k} | {cell([who.get(x, x) for x in props[k]] if isinstance(props[k], list) else
+                            who.get(props[k], props[k]) if isinstance(props[k], str) else props[k])} |"
             for k in [k for k in ORDER if k in props] + rest]
     if "Status" not in props:
         rows.append("| Status | the tracker's default |")
