@@ -10,6 +10,15 @@ compared with the findings. What it establishes (the surface, the interaction th
 appears, what is shown against what should be) populates the fields below. Where the findings are brief and the
 evidence rich, the evidence supplies the detail.
 
+**The issue carries its evidence.** Whoever takes the issue finds everything the finding rests on in the issue
+itself, with nothing to look up elsewhere. Every source the report supplies or points to is copied in whole, as far as
+it bears on the finding: a screenshot, recording or file is uploaded to the body; a Slack message or thread, an email,
+a comment, a log or a passage of a document is copied into the body verbatim, with who wrote it, where and when. A link,
+a file name or a phrase like *"the screenshot in the thread"* never stands in for the content it points to. Where a
+source has a link, the link may follow its copy, to say where it came from. Where a source cannot be obtained, the
+reporter is asked for it; where it still cannot be, the issue names it and says plainly that it is not included, and
+why. The one exception is another QA Tracker issue, which is linked and never copied (see *References*).
+
 **Before posting, the reporter sees what may change the post.** The QA Tracker is searched for an open issue that already
 covers the finding. A duplicate found there, or a contradiction between the evidence and the findings, is put to the
 reporter, with the details that bear on it, before anything is posted.
@@ -35,17 +44,19 @@ takes it investigates from the backend, far further than a frontend issue allows
 Target where the surface is known · Reported By and Person, both the reporter.
 **Left unset.** Assigned to · DevNotes · Status, which keeps its default.
 
-**Body.** The evidence, each piece captioned with what it shows, and the expanded detail that does not belong in the
-Description, such as a list of examples. A fix only where the reporter describes a specific change to the application,
+**Body.** The evidence, each piece captioned with what it shows: every file uploaded, every message, email, log or
+passage copied in verbatim with its author, place and time, the source's link after it where it has one. Then the
+expanded detail that does not belong in the Description, such as a list of examples. A fix only where the reporter describes a specific change to the application,
 in their words; the session never proposes one.
 Where several findings share a larger class, each issue names that class in one line and still describes its own concern in
 full, and the class guides which issues it is linked to.
 Last, one line naming the QA Tracker issues the finding may be related to, each as a direct link, where there are any.
 
-**References.** An issue is self-contained wherever it can be. A link out, to another issue, a document or a commit, is
-made where it improves the issue, and it is precise: another QA Tracker issue as a direct link to its page; a document by
-its full path from its repository's root; a commit by its hash. A reference with nothing specific behind it is cited
-specifically or left out.
+**References.** An issue is self-contained. Another QA Tracker issue is referred to by a direct link to its page and is
+never copied: the reader follows it for that issue's own detail. Anything else the finding rests on is evidence and is
+copied in (*The issue carries its evidence*), its reference after it and precise: a message or page by its link; a
+document by its full path from its repository's root; a commit by its hash, with the part of it that bears on the
+finding. A reference with nothing specific behind it is cited specifically or left out.
 
 ## What changes with the kind of issue
 
@@ -53,7 +64,7 @@ specifically or left out.
 |---|---|
 | **Type** | `Report Bug` for behaviour that is broken; `UI/UX` for layout, design, or a requested improvement |
 | **Priority** | `High`, unless the reporter states otherwise for the issue |
-| **Evidence** | a recording for motion, transitions or timing; a screenshot for a static state; recordings side by side, one per flow, when one defect shows in several; none for a requested improvement |
+| **Evidence** | a recording for motion, transitions or timing; a screenshot for a static state; recordings side by side, one per flow, when one defect shows in several; for a requested improvement, whatever the reporter supplied or pointed to (a mockup, a message) — in every case, every source the finding rests on, copied in |
 | **Target** | the surface the finding was made on (`Mobile Web`, `Desktop Web` or `Mobile iOS`), set when the report makes it clear, blank otherwise |
 
 ## A verification
