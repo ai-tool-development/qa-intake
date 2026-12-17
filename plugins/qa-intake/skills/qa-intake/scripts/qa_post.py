@@ -10,6 +10,8 @@ post <dir> reads <dir>/notion.json:
                   "Reported By": ["<user id>"], ...},              # names and values as the QA Tracker's schema has them
    "body": [{"video": "evidence/01-x.mp4", "caption": "..."},       # paths relative to <dir>
             {"image": "evidence/02-x.png", "caption": "..."},
+            {"file": "evidence/03-x.pdf", "caption": "..."},        # any other file: a log, a PDF, a document
+            {"quote": "a copied message, email or log, verbatim"},
             {"text": "plain text, `code` in backticks"}],
    "round": {"parent": "<original page url or id>", "n": 2}}       # only for a failed verification round
 
@@ -46,7 +48,8 @@ preview <dir> reads <dir>/notion.json as post does and prints it as Markdown, la
 title; its properties in the standard's order, any others after them — a person by name, a property left empty not
 shown, an unset Status as the tracker's default, a round as the original it is filed under; Description; Steps to
 Reproduce; then the body in order — a text block as written, an image or video as its file name and caption, nothing
-uploaded. With NOTION_TOKEN set it reads the tracker's schema and each person's name and writes nothing; without it, a
+uploaded, a quote as quoted lines; and last, every link in it that points outside the tracker, each of which should
+follow a copy of its content (another QA Tracker issue's link is not listed). With NOTION_TOKEN set it reads the tracker's schema and each person's name and writes nothing; without it, a
 person shows by id.
 
 --dry-run, for post and status, prints each request instead of sending it, reading the schema from --schema (a data
@@ -174,9 +177,34 @@ def value(prop: dict, v) -> dict:
     sys.exit(f"property {prop['name']!r} is a {kind}, which this tool does not write")
 
 
+def is_text(path: Path) -> bool:
+    """A file of UTF-8 text, such as a .log, which has no registered type."""
+    try:
+        path.read_bytes()[:1 << 16].decode("utf-8")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+FILE_KINDS = ("video", "image", "file")
+
+
+def file_kind(item: dict) -> str | None:
+    """The body item's file key, or None for text and quotes."""
+    return next((k for k in FILE_KINDS if k in item), None)
+
+
+def block_type(item: dict) -> str:
+    """The Notion block a body item becomes: a PDF shows as one, any other file as a file block."""
+    kind = file_kind(item)
+    if kind == "file" and item["file"].lower().endswith(".pdf"):
+        return "pdf"
+    return kind or ("quote" if "quote" in item else "paragraph")
+
+
 def upload(n: Notion, path: Path) -> tuple[str, int]:
     size = path.stat().st_size
-    ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    ctype = mimetypes.guess_type(path.name)[0] or ("text/plain" if is_text(path) else "application/octet-stream")
     parts = 1 if size <= SINGLE_LIMIT else math.ceil(size / PART)
     body = {"filename": path.name, "content_type": ctype}
     body.update({"mode": "single_part"} if parts == 1 else {"mode": "multi_part", "number_of_parts": parts})
@@ -203,14 +231,15 @@ def upload(n: Notion, path: Path) -> tuple[str, int]:
 def blocks(n: Notion, d: Path, body: list[dict]) -> tuple[list[dict], list[tuple[str, int]]]:
     out, sizes = [], []
     for item in body:
-        if "text" in item:
-            out.append({"type": "paragraph", "paragraph": {"rich_text": rich(item["text"])}})
+        kind, btype = file_kind(item), block_type(item)
+        if kind is None:
+            text = item["quote"] if btype == "quote" else item["text"]
+            out.append({"type": btype, btype: {"rich_text": rich(text)}})
             continue
-        kind = "video" if "video" in item else "image"
         fid, size = upload(n, d / item[kind])
         sizes.append((item[kind], size))
-        out.append({"type": kind, kind: {"type": "file_upload", "file_upload": {"id": fid},
-                                         "caption": rich(item.get("caption", ""))}})
+        out.append({"type": btype, btype: {"type": "file_upload", "file_upload": {"id": fid},
+                                           "caption": rich(item.get("caption", ""))}})
     return out, sizes
 
 
@@ -293,7 +322,7 @@ def post(n: Notion, schema: dict, d: Path) -> int:
         print(f"upload {name}: {size} bytes")
     print("read back: " + ("matches" if ok else "DIFFERS"))
     if ok:
-        files = [item.get("video") or item.get("image") for item in spec.get("body", []) if "text" not in item]
+        files = [item[file_kind(item)] for item in spec.get("body", []) if file_kind(item)]
         held = [b for b in body if b["type"] in MEDIA]
         write_manifest(d, [entry(d / f, created["url"], b["id"]) for f, b in zip(files, held)], False)
     return 0 if ok else 1
@@ -462,6 +491,21 @@ def names(props: dict) -> dict:
     return found
 
 
+LINK = re.compile(r"\b[a-zA-Z][\w+.-]*://[^\s<>()\[\]\"']+|\b(?:[\w-]+\.)+[a-z]{2,}/[^\s<>()\[\]\"']+")
+NOTION = re.compile(r"^(?:https?://)?(?:[\w-]+\.)*notion\.(?:so|com|site)(?:/|$)|^collection://", re.I)
+
+
+def outside_links(texts: list[str]) -> list[str]:
+    """Every link that does not point into Notion, in order of first appearance."""
+    found = []
+    for t in texts:
+        for u in LINK.findall(t):
+            u = u.rstrip(".,;:")
+            if not NOTION.match(u) and u not in found:
+                found.append(u)
+    return found
+
+
 def preview(d: Path) -> int:
     spec = json.loads((d / "notion.json").read_text())
     props = {k: v for k, v in spec["properties"].items() if v not in (None, "", [])}
@@ -483,12 +527,17 @@ def preview(d: Path) -> int:
     if body:
         out.append("## Body")
     for item in body:
-        if "text" in item:
-            out.append(item["text"])
+        kind = file_kind(item)
+        if kind is None:
+            out.append("\n".join("> " + line for line in item["quote"].split("\n")) if "quote" in item else item["text"])
             continue
-        kind = "video" if "video" in item else "image"
         caption = item.get("caption", "")
         out.append(f"**{kind.capitalize()}:** `{Path(item[kind]).name}`" + (f" — {caption}" if caption else ""))
+    texts = [str(v) for v in props.values()] + [item.get(k, "") for item in body for k in ("text", "quote", "caption")]
+    links = outside_links(texts)
+    if links:
+        out.append("## Links outside the tracker\n\nEach should follow a copy of its content in this issue:\n\n"
+                   + "\n".join(f"- {u}" for u in links))
     print("\n\n".join(out))
     return 0
 

@@ -85,17 +85,26 @@ Copy this checklist and tick each step as it is done:
    `collection://0a35c2d3-3887-8317-90bf-076cbd7fbd82`: its schema with `Notion:notion-fetch`; open issues and those
    awaiting verification, by symptom and screen, with `Notion:notion-search` and `Notion:notion-query-data-sources`; each
    candidate whole with `Notion:notion-fetch`. Note how far the context reached.
-4. **Evidence.** Examine every piece before writing. Name the state a screenshot shows before comparing it. For a
+4. **Evidence.** First gather it: every source the report supplies or points to — a file, a screenshot or recording
+   shared elsewhere, a Slack message or thread, an email, a log, a document — becomes part of the evidence, its content
+   brought into this session and under `evidence/`. Read what a connected tool can read (a Slack link with a Slack
+   connector, a Google document with Google Drive), and keep the content, not the link: a message or log as text, with
+   its author, place and time; a file as the file. What nothing here can read, ask the reporter to attach or paste.
+   Then examine every piece before writing. Name the state a screenshot shows before comparing it. For a
    recording in the connected folder, after `pip install av pillow`: `python3 frames.py <recording> <sheet.png>
    --motions`, then `python3 frames.py <recording> <sheet.png> --step 0.1 --from <s> --to <e>` over the motions that
    matter; look at each sheet; cut a clip with `python3 trim.py <recording> <clip.mp4> --from <s> --to <e>` and read it
    back the same way. Mark each statement as shown, the reporter's, inferred or unverified. Where the evidence is thin,
-   ask for one capture the reporter can make; where something cannot be examined here, say so.
+   ask for one capture the reporter can make; where something cannot be examined or obtained here, say so.
 5. **Draft.** Read the team's standard whole (`${CLAUDE_SKILL_DIR}/references/authoring-standard.md`), then draft to it, carrying the account: what was supplied, what
    was done, what each statement rests on, and what was left. Write the draft as `notion.json` in one folder, its
-   evidence under `evidence/`, in the form `qa_post.py` posts and the properties in the standard's order. From here on
+   evidence under `evidence/`, in the form `qa_post.py` posts and the properties in the standard's order:
+   every gathered file in the body as a `video`, `image` or `file`, every copied message, email or log as a `quote`
+   with its author, place and time, the source's link after it where it has one. From here on
    that file is the draft: change it in place; never write the post again.
-6. **Check** the draft against the standard as read; the tracker's own checks run in `qa_post.py` at the post.
+6. **Check** the draft against the standard as read, first that no link or pointer stands in for evidence: every link
+   `qa_post.py preview` lists as outside the tracker follows a copy of its content in the issue, or the issue says
+   why that content is not there; the tracker's own checks run in `qa_post.py` at the post.
 7. **Confirm.** Run `python3 qa_post.py preview <folder>`, its `NOTION_TOKEN` filled from `notion-token.txt`, and show
    its output to the reporter as printed, without retelling it. Where an existing issue may be the same, ask that first, in their terms. Then ask with your question
    card: **Post as shown**, or **Request changes**, their notes in its Other box; where no card appears, ask in plain
@@ -114,5 +123,5 @@ it was measured at. Keep its environment unless the reporter says otherwise. Say
 ## Never
 
 Diagnose, or propose a fix or an expected behaviour the reporter did not give; change the tracker's structure, anyone
-else's issue, or a status beyond the standard; post an issue through the Notion connector. Raise anything with
+else's issue, or a status beyond the standard; post an issue through the Notion connector; leave a link or pointer to evidence in place of the evidence itself. Raise anything with
 consequences instead.
