@@ -52,6 +52,20 @@ uploaded, a quote as quoted lines; and last, every link in it that points outsid
 follow a copy of its content (another QA Tracker issue's link is not listed). With NOTION_TOKEN set it reads the tracker's schema and each person's name and writes nothing; without it, a
 person shows by id.
 
+  qa_post.py connector <dir> --schema <fetched data source>
+  qa_post.py upload <file> --url <upload_url> --auth <authorization>
+  qa_post.py verify <dir> --page <fetched page> [--parent <fetched original>]
+
+Connector mode, for a session that can't reach api.notion.com (Claude's Free plan allows package managers only) or has
+no token: the same draft, posted through the Notion connector. connector <dir> checks notion.json against the data
+source as the connector's fetch returned it (the result's text saved whole), and writes <dir>/connector/create-pages.json
+(the parent, properties and content the connector's create-pages takes) and plan.json: each text file to attach with
+the connector's create-attachment, replacing its {{attach n}} marker; each other file, under its "Evidence n, <name>"
+line; for a round, the original's Status and the line for the top of its body. upload sends one file to the upload URL
+the connector's create-file-upload returned, and exits 3 when the session can't reach it, so the reporter adds that file
+by hand, directly under its line. verify compares the page as the connector fetched it with the draft: each property,
+each text and quote, every file directly under its line, and for a round the original's Status and top line.
+
 --dry-run, for post and status, prints each request instead of sending it, reading the schema from --schema (a data
 source object as GET /v1/data_sources/<id> returns it) and no token; for fetch and manifest it reads and compares as
 usual and writes nothing. A live run uses the running developer's own Notion integration token, from the NOTION_TOKEN
@@ -512,8 +526,9 @@ def preview(d: Path) -> int:
     who = names(props)
     out = [f"# {props.get(TITLE) or '(untitled)'}"]
     rest = [k for k in props if k not in ORDER and k != TITLE and k not in SECTIONS]
-    rows = [f"| {k} | {cell([who.get(x, x) for x in props[k]] if isinstance(props[k], list) else
-                            who.get(props[k], props[k]) if isinstance(props[k], str) else props[k])} |"
+    def shown(v):
+        return cell([who.get(x, x) for x in v] if isinstance(v, list) else who.get(v, v) if isinstance(v, str) else v)
+    rows = [f"| {k} | {shown(props[k])} |"
             for k in [k for k in ORDER if k in props] + rest]
     if "Status" not in props:
         rows.append("| Status | the tracker's default |")
@@ -542,6 +557,211 @@ def preview(d: Path) -> int:
     return 0
 
 
+# -- connector mode: the same draft, posted through the Notion connector -----------------------------------------
+# For a session that cannot reach api.notion.com (Claude's Free plan allows package managers only) or has no token.
+# `connector` checks the draft against the schema the connector fetched and writes, in <dir>/connector/, exactly what
+# the connector's tools take; `verify` compares the page the connector fetched back with the draft.
+CONNECTOR = "connector"
+TEXT_EXT = {".txt": ".txt", ".log": ".txt", ".md": ".md", ".csv": ".csv", ".tsv": ".tsv", ".json": ".json",
+            ".xml": ".xml", ".yaml": ".yaml", ".yml": ".yaml", ".html": ".html", ".svg": ".svg", ".css": ".css"}
+TEXT_ATTACH_LIMIT = 200 * 1024
+CONNECTOR_TYPES = {"text": "rich_text", "person": "people"}
+ATTACH = "{{attach %d}}"
+ADD_LABEL = "Evidence %d, %s"                                 # the caption line a manually added file sits under
+
+
+def connector_schema(raw: str) -> dict:
+    """The schema the Notion connector's fetch of the data source shows, as the REST form `check` reads.
+
+    Takes the fetch result's text whole, or just its <data-source-state> JSON."""
+    found = re.search(r"<data-source-state>\s*(\{.*?\})\s*</data-source-state>", raw, re.S)
+    state = json.loads(found.group(1) if found else raw)
+    props = {}
+    for name, p in state.get("schema", state).items():
+        kind = CONNECTOR_TYPES.get(p["type"], p["type"])
+        entry = {"name": name, "type": kind}
+        if kind == "status":
+            opts = [o for group in p.get("groups", {}).values() for o in group] or p.get("options", [])
+            entry["status"] = {"options": [{"name": o["name"]} for o in opts]}
+        elif kind in ("select", "multi_select"):
+            entry[kind] = {"options": [{"name": o["name"]} for o in p.get("options", [])]}
+        props[name] = entry
+    return {"properties": props}
+
+
+def sqlite_value(kind: str, v):
+    """A draft value in the form the connector's create-pages and update-page take."""
+    if kind == "people":
+        return [f"user://{x.replace('user://', '')}" for x in v]
+    if kind == "relation":
+        return [f"https://www.notion.so/{page_id(x)}" for x in v]
+    return v
+
+
+def md_text(text: str) -> str:
+    """Plain draft text as Notion-flavored Markdown: tags escaped, each line break kept as a hard break."""
+    return "\\\n".join(re.sub(r"<", r"\\<", line) for line in text.split("\n"))
+
+
+def text_attachable(path: Path) -> str | None:
+    """The filename the connector can attach this file under as text, or None when it can't take it as text."""
+    ext = TEXT_EXT.get(path.suffix.lower())
+    if not ext or path.stat().st_size > TEXT_ATTACH_LIMIT or not is_text(path):
+        return None
+    return path.stem + ext
+
+
+def connector(d: Path, schema_file: Path) -> int:
+    spec = json.loads((d / "notion.json").read_text())
+    schema = connector_schema(schema_file.read_text())
+    props = listed(schema, dict(spec["properties"]))
+    rnd = spec.get("round")
+    if rnd:
+        props[PARENT_PROPERTY] = [rnd["parent"]]
+        check(schema, {"Status": f"QA Issues ({rnd['n']})"})
+    check(schema, props)
+    out_dir = d / CONNECTOR
+    out_dir.mkdir(exist_ok=True)
+    values = {k: sqlite_value(schema["properties"][k]["type"], v) for k, v in props.items()}
+    lines, attach, manual, n_files = [], [], [], 0
+    for item in spec.get("body", []):
+        kind = file_kind(item)
+        if kind is None:
+            lines.append(f"<quote>{md_text(item['quote'])}</quote>" if "quote" in item else md_text(item["text"]))
+            continue
+        n_files += 1
+        path, caption = d / item[kind], item.get("caption", "")
+        name = text_attachable(path)
+        if name:
+            k = len(attach) + 1
+            attach.append({"marker": ATTACH % k, "filename": name, "content_file": str(path), "caption": caption})
+            lines.append(ATTACH % k)
+        else:
+            label = ADD_LABEL % (n_files, path.name) + (f": {caption}" if caption else "")
+            manual.append({"label": label, "file": str(path), "bytes": path.stat().st_size})
+            lines.append(md_text(label))
+    content = "\n\n".join(lines)
+    page = {"parent": {"data_source_id": DATA_SOURCE}, "properties": values, "content": content}
+    (out_dir / "create-pages.json").write_text(json.dumps(page, indent=1, ensure_ascii=False) + "\n")
+    plan = {"attach": attach, "manual": manual, "round": rnd and {
+        "parent": rnd["parent"], "status": f"QA Issues ({rnd['n']})", "line": STACK_LABEL.format(n=rnd["n"])}}
+    (out_dir / "plan.json").write_text(json.dumps(plan, indent=1, ensure_ascii=False) + "\n")
+    print(f"checked against the tracker's schema: {len(props)} properties")
+    print(f"wrote {out_dir / 'create-pages.json'} and {out_dir / 'plan.json'}")
+    for a in attach:
+        print(f"attach as text: {a['content_file']} as {a['filename']}, replacing {a['marker']}")
+    for m in manual:
+        print(f"for the reporter to add under \"{m['label']}\": {m['file']} ({m['bytes']} bytes)")
+    if rnd:
+        print(f"round: then set {rnd['parent']} Status to {plan['round']['status']!r} and add the stack line")
+    return 0
+
+
+def fetched(raw: str) -> tuple[dict, str]:
+    """A page as the connector's fetch returns it (its whole text, or the JSON around it): properties and content."""
+    try:
+        raw = json.loads(raw).get("text", raw)
+    except (ValueError, AttributeError):
+        pass
+    props = re.search(r"<properties>\s*(\{.*?\})\s*</properties>", raw, re.S)
+    content = re.search(r"<content>\s*(.*?)\s*</content>", raw, re.S)
+    if not props:
+        sys.exit("no <properties> in the fetched page: save the connector's fetch result whole")
+    return json.loads(props.group(1)), content.group(1) if content else ""
+
+
+def norm(kind: str, v) -> object:
+    if kind in ("people", "relation"):
+        return sorted(re.sub(r"^user://|^https?://\S*/(?:p/)?", "", str(x)).replace("-", "").split("?")[0][-32:]
+                      if kind == "relation" else str(x).replace("user://", "").replace("-", "") for x in v)
+    if kind == "multi_select":
+        return sorted(v)
+    if isinstance(v, str):
+        v = re.sub(r"</?code>", "`", v.replace("<br />", "\n").replace("<br>", "\n"))
+        v = re.sub(r"^> ?", "", v, flags=re.M)                # a quote as the fetch shows it
+        return re.sub(r"\\([\\`*_<>\[\]~-])", r"\1", v).strip()
+    return v
+
+
+MEDIA_TAG = re.compile(r"<(image|video|file|pdf|audio)\b[^>]*source=\"[^\"]+\"|!\[[^\]]*\]\([^)]+\)")
+
+
+def verify(d: Path, page_file: Path, parent_file: Path | None = None) -> int:
+    spec = json.loads((d / "notion.json").read_text())
+    page = json.loads((d / CONNECTOR / "create-pages.json").read_text())
+    plan = json.loads((d / CONNECTOR / "plan.json").read_text())
+    got, content = fetched(page_file.read_text())
+    ok = True
+    for name, want in page["properties"].items():
+        kind = "people" if isinstance(want, list) and all(str(x).startswith("user://") for x in want) else \
+            "relation" if name == PARENT_PROPERTY else "multi_select" if isinstance(want, list) else "text"
+        if norm(kind, got.get(name)) != norm(kind, want):
+            print(f"MISMATCH {name}: sent {want!r}, read back {got.get(name)!r}")
+            ok = False
+    text = norm("text", content)
+    for item in spec.get("body", []):
+        for k in ("text", "quote"):
+            if k in item and norm("text", item[k]) not in text:
+                print(f"MISSING {k}: {item[k][:60]!r}")
+                ok = False
+    if "{{attach" in content:
+        print("MISSING a text attachment: a {{attach n}} marker is still on the page")
+        ok = False
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", content) if b.strip()]
+    for m in plan["manual"]:
+        at = next((i for i, b in enumerate(blocks) if norm("text", m["label"]) in norm("text", b)), None)
+        held = at is not None and at + 1 < len(blocks) and bool(MEDIA_TAG.match(blocks[at + 1]))
+        print(("held " if held else "NOT YET ADDED ") + m["file"])
+        ok = ok and held
+    files = len(MEDIA_TAG.findall(content))
+    expected = len(plan["attach"]) + len(plan["manual"])
+    print(f"files on the page: {files} of {expected}")
+    ok = ok and files >= expected
+    if plan.get("round"):
+        if not parent_file:
+            print("MISSING --parent: a round is checked with the original as the connector fetched it")
+            ok = False
+        else:
+            pprops, pcontent = fetched(parent_file.read_text())
+            status = pprops.get("Status")
+            mine = page_id(got.get("url", "")) if got.get("url") else ""
+            first = next((b.strip() for b in re.split(r"\n\s*\n", pcontent) if b.strip()), "")
+            line_ok = first.startswith(plan["round"]["line"].strip()) and mine and mine in first.replace("-", "")
+            print(f"original: Status {status!r}, top line {'links this round' if line_ok else 'MISSING'}")
+            ok = ok and status == plan["round"]["status"] and bool(line_ok)
+    print("read back: " + ("matches" if ok else "DIFFERS"))
+    return 0 if ok else 1
+
+
+def send_upload(path: Path, url: str, auth: str) -> int:
+    """Send one file to the upload URL the connector's create-file-upload returned. Exit 3 when the session can't
+    reach it (Claude's Free plan reaches package managers only): the reporter then adds that file by hand."""
+    boundary = uuid.uuid4().hex
+    ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    data = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{path.name}"\r\n'
+            f'Content-Type: {ctype}\r\n\r\n').encode() + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(url, method="POST", data=data, headers={
+        "Authorization": auth if auth.lower().startswith("bearer ") else f"Bearer {auth}",
+        "Content-Type": f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            got = json.loads(resp.read())
+    except urllib.error.HTTPError as err:
+        if err.code in (403, 407) and "notion" not in err.read().decode("utf-8", "replace").lower():
+            print(f"REFUSED {path.name}: this session can't reach {urllib.parse.urlsplit(url).netloc}; "
+                  "the reporter adds this file by hand")
+            return 3
+        sys.exit(f"Notion answered {err.code} to the upload of {path.name}")
+    except urllib.error.URLError as err:
+        print(f"REFUSED {path.name}: this session can't reach {urllib.parse.urlsplit(url).netloc} ({err.reason}); "
+              "the reporter adds this file by hand")
+        return 3
+    if got.get("status") != "uploaded" or got.get("content_length") not in (None, path.stat().st_size):
+        sys.exit(f"{path.name}: upload answered status {got.get('status')!r}, {got.get('content_length')} bytes")
+    print(f"uploaded {path.name}: {path.stat().st_size} bytes; place it with {got.get('markdown_source')}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -554,9 +774,22 @@ def main() -> int:
     m.add_argument("--page", required=True, action="append", help="repeatable: every page that may hold the files")
     m.add_argument("--dry-run", action="store_true")
     v = sub.add_parser("preview"); v.add_argument("dir", type=Path)
+    c = sub.add_parser("connector"); c.add_argument("dir", type=Path)
+    c.add_argument("--schema", type=Path, required=True, help="the data source as the Notion connector fetched it")
+    r = sub.add_parser("verify"); r.add_argument("dir", type=Path)
+    r.add_argument("--page", type=Path, required=True, help="the posted page as the Notion connector fetched it")
+    r.add_argument("--parent", type=Path, help="for a round: the original as the Notion connector fetched it")
+    u = sub.add_parser("upload"); u.add_argument("file", type=Path)
+    u.add_argument("--url", required=True); u.add_argument("--auth", required=True)
     a = ap.parse_args()
     if a.cmd == "preview":
         return preview(a.dir)
+    if a.cmd == "connector":
+        return connector(a.dir, a.schema)
+    if a.cmd == "verify":
+        return verify(a.dir, a.page, a.parent)
+    if a.cmd == "upload":
+        return send_upload(a.file, a.url, a.auth)
     if a.cmd in ("fetch", "manifest"):
         n = Notion(read_token(), False)
         return fetch(n, a.dir, a.dry_run) if a.cmd == "fetch" else manifest(n, a.dir, a.page, a.dry_run)
