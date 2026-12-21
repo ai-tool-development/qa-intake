@@ -23,6 +23,14 @@ you start a new chat.
    it stays hidden and is saved as `notion-token.txt` in that folder. Never paste the token into the chat. The token
    lasts a year; when it runs out, Claude has you make a new one the same way.
 
+### On Claude's Free plan
+
+The Free plan can't add `api.notion.com` as an allowed website or connect a folder, so the plugin posts through the
+Notion connector instead (*connector mode*). Skip set-up steps 2 and 4: the package sites are already allowed, and attach
+screenshots and recordings to the chat instead of putting them in a folder. Text evidence goes on the page by itself; Claude then gives you a list of the screenshots and
+recordings to drag into the posted issue, each under its "Evidence" line, and checks that they're there.
+Turn the plugin on under **Plugins** after adding it.
+
 ## Use it
 
 Tell Claude what you saw, in your own words, with your screenshots or recordings. It states back what it understood,
